@@ -1,0 +1,17 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Agora runtime artifacts
+agora_cache.db
+agoradns.dat
+crash_context_v1
+
+# Environment
+.env
+
+# IDE
+.idea/
+.vscode/
+*.swp

@@ -6,6 +6,7 @@ __pycache__/
 # Agora runtime artifacts
 agora_cache.db
 agoradns.dat
+agorareport.dat
 crash_context_v1
 
 # Environment

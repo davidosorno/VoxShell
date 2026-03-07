@@ -124,7 +124,8 @@ class AlwaysOnRecorder:
     def force_end_utterance(self) -> None:
         with self._lock:
             self._force_end = True
-        logger.debug("Force end utterance requested")
+            self._wake_gate_open = False
+        logger.debug("Force end utterance requested, gate closed")
 
     def _audio_callback(
         self, indata: bytes, frames: int, time_info: object, status: sd.CallbackFlags
@@ -156,8 +157,7 @@ class AlwaysOnRecorder:
 
             if not in_utterance:
                 self._pre_roll.append(frame)
-                no_local_wake = self._wake_word_detector is None
-                if is_speech and (gate_open or confirmation or no_local_wake or self._check_wake_word(frame)):
+                if is_speech and (gate_open or confirmation or self._check_wake_word(frame)):
                     in_utterance = True
                     silence_count = 0
                     utterance_frames = list(self._pre_roll)

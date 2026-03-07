@@ -69,6 +69,21 @@ class _LocalUserObserver(IRTCLocalUserObserver):
     ) -> None:
         self._manager._handle_stream_message(user_id, data)
 
+    def on_audio_track_publish_success(self, agora_local_user, agora_local_audio_track):
+        logger.info("Audio track published successfully")
+
+    def on_audio_track_publication_failure(self, agora_local_user, agora_local_audio_track, error):
+        logger.error("Audio track publication failed: %s", error)
+
+    def on_user_audio_track_subscribed(self, agora_local_user, user_id, agora_remote_audio_track):
+        logger.info("Subscribed to audio from user: %s", user_id)
+
+    def on_audio_publish_state_changed(self, agora_local_user, channel, old_state, new_state, elapse_since_last_state):
+        logger.info("Audio publish state: %s -> %s (channel=%s)", old_state, new_state, channel)
+
+    def on_audio_meta_data_received(self, agora_local_user, user_id, data):
+        logger.info("Audio metadata from user=%s, %d bytes", user_id, len(data))
+
 
 class AgoraChannelManager:
     def __init__(
@@ -107,6 +122,7 @@ class AgoraChannelManager:
         self._http_client = httpx.Client(timeout=30.0)
 
     def start(self) -> None:
+        t0 = time.monotonic()
         logger.info("Starting Agora channel manager")
 
         # Init Agora service
@@ -117,6 +133,7 @@ class AgoraChannelManager:
 
         self._agora_service = AgoraService()
         self._agora_service.initialize(config)
+        logger.info("[timer] SDK init: %.2fs", time.monotonic() - t0)
 
         # Create RTC connection
         conn_config = RTCConnConfig(
@@ -157,19 +174,49 @@ class AgoraChannelManager:
             privilege_expired_ts,
         )
 
+        # Prepare audio track and sender (must be before connect)
+        self._connection._prepare_publish_track_and_sender()
+
         # Connect to channel
+        t_conn = time.monotonic()
         self._connection.connect(
             token, self._channel_name, str(self._publisher_uid)
         )
 
         if not self._connected.wait(timeout=10.0):
             raise TimeoutError("Failed to connect to Agora channel within 10s")
+        logger.info("[timer] RTC connect: %.2fs", time.monotonic() - t_conn)
+
+        # Publish audio track so STT bot can receive it
+        ret = self._connection.publish_audio()
+        logger.info("publish_audio returned: %d", ret)
+
+        # Push silence to activate the audio track before STT agent subscribes
+        warmup_ms = 100
+        warmup_samples = int(self._sample_rate * warmup_ms / 1000)
+        warmup_silence = bytearray(warmup_samples * 2 * self._channels)
+        self._connection.push_audio_pcm_data(warmup_silence, self._sample_rate, self._channels)
+        logger.info("Audio track warmed up with %dms silence", warmup_ms)
 
         logger.info("Connected to channel '%s' as UID %d", self._channel_name, self._publisher_uid)
 
         # Start STT agent via REST API
+        t_stt = time.monotonic()
         self._start_stt_agent()
+        logger.info("[timer] STT agent start: %.2fs", time.monotonic() - t_stt)
+
+        t_poll = time.monotonic()
         self._poll_agent_status()
+        logger.info("[timer] STT agent poll: %.2fs", time.monotonic() - t_poll)
+
+        # Keep pushing silence so subBot can subscribe to our audio stream
+        logger.info("Pushing keepalive silence for subBot subscription...")
+        for _ in range(50):  # ~1s of silence in 20ms chunks
+            chunk_samples = int(self._sample_rate * 20 / 1000)
+            silence = bytearray(chunk_samples * 2 * self._channels)
+            self._connection.push_audio_pcm_data(silence, self._sample_rate, self._channels)
+            time.sleep(0.02)
+        logger.info("[timer] Total startup: %.2fs", time.monotonic() - t0)
 
     def stop(self) -> None:
         logger.info("Stopping Agora channel manager")
@@ -187,7 +234,9 @@ class AgoraChannelManager:
         if not self._connection:
             logger.warning("No connection, dropping audio")
             return
-        self._connection.push_audio_pcm_data(bytearray(pcm_data), sample_rate, num_channels)
+        ret = self._connection.push_audio_pcm_data(bytearray(pcm_data), sample_rate, num_channels)
+        if ret != 0:
+            logger.warning("push_audio_pcm_data returned %d (%d bytes)", ret, len(pcm_data))
 
     def wait_for_transcription(self, timeout: float = 10.0) -> str:
         if self._transcription_complete.wait(timeout=timeout):
@@ -209,21 +258,27 @@ class AgoraChannelManager:
         self._transcription_complete.clear()
 
     def _handle_stream_message(self, user_id: str, data: bytes) -> None:
+        logger.info("Stream message from user=%s, %d bytes", user_id, len(data))
         try:
             msg = SttMessage_pb2.Text()
             msg.ParseFromString(data)
+            logger.info(
+                "Parsed STT message: words=%d, data_type=%s",
+                len(msg.words),
+                getattr(msg, "data_type", "unknown"),
+            )
 
             with self._transcription_lock:
                 for word in msg.words:
                     self._transcription_buffer.append(word.text)
+                    logger.info("STT word: '%s' (is_final=%s)", word.text, word.is_final)
                     if word.is_final:
                         self._transcription_complete.set()
 
-            if msg.words:
-                texts = [w.text for w in msg.words]
-                logger.debug("STT words received: %s", texts)
+            if not msg.words:
+                logger.info("STT message had no words (raw bytes[:100]: %s)", data[:100])
         except Exception:
-            logger.exception("Failed to parse STT stream message")
+            logger.exception("Failed to parse STT stream message (raw bytes[:100]: %s)", data[:100])
 
     def _rest_auth_header(self) -> dict[str, str]:
         credentials = f"{self._customer_key}:{self._customer_secret}"
@@ -233,26 +288,47 @@ class AgoraChannelManager:
             "Content-Type": "application/json",
         }
 
+    def _generate_token(self, uid: int) -> str:
+        privilege_expired_ts = int(time.time()) + 86400
+        return RtcTokenBuilder.buildTokenWithUid(
+            self._app_id,
+            self._app_certificate,
+            self._channel_name,
+            uid,
+            1,  # Role: publisher
+            privilege_expired_ts,
+        )
+
     def _start_stt_agent(self) -> None:
         url = f"{AGORA_REST_BASE}/{self._app_id}/join"
         agent_name = f"stt-agent-{uuid.uuid4().hex[:8]}"
+
+        sub_bot_uid = int(self._stt_bot_uid)
+        pub_bot_uid = sub_bot_uid + 1
+        sub_bot_token = self._generate_token(sub_bot_uid)
+        pub_bot_token = self._generate_token(pub_bot_uid)
 
         payload = {
             "languages": [self._language],
             "maxIdleTime": 3600,
             "rtcConfig": {
                 "channelName": self._channel_name,
-                "subBotUid": str(self._publisher_uid),
-                "pubBotUid": self._stt_bot_uid,
+                "subBotUid": str(sub_bot_uid),
+                "subBotToken": sub_bot_token,
+                "pubBotUid": str(pub_bot_uid),
+                "pubBotToken": pub_bot_token,
+                "subscribeAudioUids": [str(self._publisher_uid)],
             },
             "name": agent_name,
         }
 
         logger.info("Starting STT agent '%s' on channel '%s'", agent_name, self._channel_name)
+        logger.info("STT agent payload: %s", payload)
         response = self._http_client.post(url, json=payload, headers=self._rest_auth_header())
         response.raise_for_status()
 
         data = response.json()
+        logger.info("STT agent response: %s", data)
         self._stt_agent_id = data.get("agentId") or data.get("agent_id")
         logger.info("STT agent started: %s", self._stt_agent_id)
 

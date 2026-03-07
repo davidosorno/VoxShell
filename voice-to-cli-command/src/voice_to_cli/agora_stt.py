@@ -187,7 +187,7 @@ class AgoraChannelManager:
         if not self._connection:
             logger.warning("No connection, dropping audio")
             return
-        self._connection.push_audio_pcm_data(pcm_data, sample_rate, num_channels)
+        self._connection.push_audio_pcm_data(bytearray(pcm_data), sample_rate, num_channels)
 
     def wait_for_transcription(self, timeout: float = 10.0) -> str:
         if self._transcription_complete.wait(timeout=timeout):

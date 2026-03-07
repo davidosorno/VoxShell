@@ -47,6 +47,9 @@ class Config:
     # Audio processing
     noise_reduction: bool
 
+    # Smallest AI
+    smallest_api_key: str
+
     # Overlay
     show_overlay: bool
 
@@ -103,6 +106,7 @@ def load_config() -> Config:
         continue_recording=_env_bool("CONTINUE_RECORDING", False),
         continue_timeout_s=_env_int("CONTINUE_TIMEOUT_S", 10),
         ptt_key=_env("PTT_KEY"),
+        smallest_api_key=_env("SMALLEST_API_KEY"),
         noise_reduction=_env_bool("NOISE_REDUCTION", False),
         show_overlay=_env_bool("SHOW_OVERLAY", False),
     )

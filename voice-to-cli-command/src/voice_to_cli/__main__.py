@@ -11,7 +11,7 @@ from voice_to_cli.logger import setup_logging
 from voice_to_cli.output import OutputDelivery
 from voice_to_cli.overlay import ListeningOverlay
 from voice_to_cli.pipeline import VoiceCommandPipeline
-from voice_to_cli.transcriber import AgoraTranscriber, MockTranscriber
+from voice_to_cli.transcriber import AgoraTranscriber, DualTranscriber, MockTranscriber, SmallestAITranscriber
 from voice_to_cli.window import create_window_manager
 
 logger = logging.getLogger(__name__)
@@ -58,7 +58,7 @@ def main() -> None:
     # Transcriber (Agora or mock)
     channel_manager: AgoraChannelManager | None = None
     if config.use_mock_transcriber:
-        transcriber = MockTranscriber()
+        transcriber: AgoraTranscriber | MockTranscriber | DualTranscriber | SmallestAITranscriber = MockTranscriber()
     else:
         channel_manager = AgoraChannelManager(
             app_id=config.agora_app_id,
@@ -73,7 +73,15 @@ def main() -> None:
             channels=config.channels,
         )
         channel_manager.start()
-        transcriber = AgoraTranscriber(channel_manager)
+        agora_transcriber = AgoraTranscriber(channel_manager)
+
+        if config.smallest_api_key:
+            smallest_transcriber = SmallestAITranscriber(config.smallest_api_key)
+            transcriber = DualTranscriber(agora_transcriber, smallest_transcriber)
+            logger.info("Using DUAL transcriber (Agora + SmallestAI)")
+        else:
+            transcriber = agora_transcriber
+            logger.info("Using Agora-only transcriber (set SMALLEST_API_KEY for dual mode)")
 
     # Window manager
     window_manager = create_window_manager() if config.target_window_name else None

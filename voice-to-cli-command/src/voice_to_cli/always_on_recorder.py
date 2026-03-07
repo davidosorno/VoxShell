@@ -25,6 +25,7 @@ class UtteranceSource(Protocol):
     def reset_wake_gate(self) -> None: ...
     def listen_for_confirmation(self) -> None: ...
     def force_wake(self) -> None: ...
+    def force_end_utterance(self) -> None: ...
 
 
 class AlwaysOnRecorder:
@@ -61,6 +62,7 @@ class AlwaysOnRecorder:
 
         self._wake_gate_open = False
         self._confirmation_mode = False
+        self._force_end = False
         self._running = False
         self._stream: sd.RawInputStream | None = None
         self._processor_thread: threading.Thread | None = None
@@ -119,6 +121,11 @@ class AlwaysOnRecorder:
             self._on_wake()
         logger.debug("Wake gate forced open")
 
+    def force_end_utterance(self) -> None:
+        with self._lock:
+            self._force_end = True
+        logger.debug("Force end utterance requested")
+
     def _audio_callback(
         self, indata: bytes, frames: int, time_info: object, status: sd.CallbackFlags
     ) -> None:
@@ -149,7 +156,8 @@ class AlwaysOnRecorder:
 
             if not in_utterance:
                 self._pre_roll.append(frame)
-                if is_speech and (gate_open or confirmation or self._check_wake_word(frame)):
+                no_local_wake = self._wake_word_detector is None
+                if is_speech and (gate_open or confirmation or no_local_wake or self._check_wake_word(frame)):
                     in_utterance = True
                     silence_count = 0
                     utterance_frames = list(self._pre_roll)
@@ -162,9 +170,14 @@ class AlwaysOnRecorder:
                 else:
                     silence_count = 0
 
-                # End utterance on silence or max length
-                if silence_count >= self._silence_frames_needed or len(utterance_frames) >= self._max_frames:
-                    reason = "silence" if silence_count >= self._silence_frames_needed else "max_length"
+                with self._lock:
+                    force_end = self._force_end
+
+                # End utterance on silence, max length, or forced end
+                if force_end or silence_count >= self._silence_frames_needed or len(utterance_frames) >= self._max_frames:
+                    reason = "forced" if force_end else ("silence" if silence_count >= self._silence_frames_needed else "max_length")
+                    with self._lock:
+                        self._force_end = False
                     logger.debug("Utterance ended (%s, %d frames)", reason, len(utterance_frames))
                     wav_bytes = self._frames_to_wav(utterance_frames)
                     self._utterance_queue.append(wav_bytes)

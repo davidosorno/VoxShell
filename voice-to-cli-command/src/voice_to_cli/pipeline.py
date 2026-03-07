@@ -4,6 +4,7 @@ import logging
 import re
 import time
 from enum import Enum, auto
+from typing import Callable
 
 from voice_to_cli.always_on_recorder import UtteranceSource
 from voice_to_cli.output import OutputDelivery
@@ -56,6 +57,7 @@ class VoiceCommandPipeline:
         continue_recording: bool = False,
         continue_timeout_s: int = 10,
         use_local_wake_word: bool = False,
+        on_utterance_captured: Callable[[], None] | None = None,
     ) -> None:
         self._recorder = recorder
         self._transcriber = transcriber
@@ -68,6 +70,7 @@ class VoiceCommandPipeline:
         self._continue_recording = continue_recording
         self._continue_timeout_s = continue_timeout_s
         self._use_local_wake_word = use_local_wake_word
+        self._on_utterance_captured = on_utterance_captured
 
         self._state = PipelineState.LISTENING
         self._pending_command: str | None = None
@@ -97,6 +100,9 @@ class VoiceCommandPipeline:
         utterance = self._recorder.get_utterance()
         if utterance is None:
             return
+
+        if self._on_utterance_captured:
+            self._on_utterance_captured()
 
         transcript = self._transcriber.transcribe(utterance)
         if not transcript:

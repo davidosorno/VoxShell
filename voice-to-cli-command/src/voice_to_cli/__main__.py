@@ -94,6 +94,7 @@ def main() -> None:
         continue_recording=config.continue_recording,
         continue_timeout_s=config.continue_timeout_s,
         use_local_wake_word=config.use_local_wake_word,
+        on_utterance_captured=overlay.hide,
     )
 
     # Start recording
@@ -103,7 +104,9 @@ def main() -> None:
     ptt: PushToTalkTrigger | None = None
     if config.ptt_key:
         ptt = PushToTalkTrigger(
-            key_combo=config.ptt_key, on_activate=recorder.force_wake
+            key_combo=config.ptt_key,
+            on_activate=recorder.force_wake,
+            on_deactivate=recorder.force_end_utterance,
         )
         ptt.start()
 

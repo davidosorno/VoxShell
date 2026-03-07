@@ -1,0 +1,39 @@
+[tool.poetry]
+name = "voice-to-cli"
+version = "0.1.0"
+description = "Voice-controlled CLI assistant using Agora Real-Time Speech-to-Text"
+authors = []
+package-mode = true
+packages = [{ include = "voice_to_cli", from = "src" }]
+
+[tool.poetry.scripts]
+voice-to-cli = "voice_to_cli.__main__:main"
+
+[tool.poetry.dependencies]
+python = ">=3.12,<4.0"
+sounddevice = "^0.5"
+numpy = "^2.0"
+webrtcvad-wheels = "^2.0"
+httpx = "^0.28"
+agora-python-server-sdk = "^2.4"
+agora-token-builder = "^1.0"
+protobuf = "^5.0"
+pynput = "^1.7"
+plyer = "^2.1"
+python-dotenv = "^1.0"
+noisereduce = "^3.0"
+
+[tool.poetry.group.local-wake.dependencies]
+onnxruntime = "^1.17"
+scikit-learn = "^1.4"
+
+[tool.poetry.group.macos.dependencies]
+pyobjc-framework-Cocoa = { version = "^10.0", markers = "sys_platform == 'darwin'" }
+pyobjc-framework-Quartz = { version = "^10.0", markers = "sys_platform == 'darwin'" }
+
+[tool.poetry.group.dev.dependencies]
+grpcio-tools = "^1.60"
+
+[build-system]
+requires = ["poetry-core"]
+build-backend = "poetry.core.masonry.api"

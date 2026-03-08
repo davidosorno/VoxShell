@@ -39,7 +39,7 @@ def _extract_command_after_wake_word(transcript: str, wake_phrase: str) -> str |
     return command if command else None
 
 
-_YES_PATTERNS = re.compile(r"^(yes|yeah|yep|yup|sure|confirm|do it|go ahead|ok|okay)$", re.IGNORECASE)
+_YES_PATTERNS = re.compile(r"^(yes|yeah|yep|yup|sure|confirm|do it|go ahead|go|set|ok|okay)$", re.IGNORECASE)
 _NO_PATTERNS = re.compile(r"^(no|nope|nah|cancel|stop|never mind|nevermind)$", re.IGNORECASE)
 
 

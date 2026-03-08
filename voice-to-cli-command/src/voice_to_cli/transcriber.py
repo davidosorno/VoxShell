@@ -146,6 +146,7 @@ class DualTranscriber:
         self._agora = agora
         self._smallest = smallest
         self._on_agora_result: Callable[[str], None] | None = None
+        self._agora_lock = threading.Lock()
 
     def set_on_agora_result(self, callback: Callable[[str], None]) -> None:
         self._on_agora_result = callback
@@ -165,17 +166,24 @@ class DualTranscriber:
         return smallest_result
 
     def _agora_background(self, audio_wav_bytes: bytes) -> None:
-        agora_result = self._agora.transcribe(audio_wav_bytes)
+        if not self._agora_lock.acquire(blocking=False):
+            logger.warning("[dual] Agora already processing, skipping this utterance")
+            return
 
-        if agora_result:
-            logger.info("[dual] Agora background returned: %r", agora_result)
-            if self._on_agora_result:
-                logger.info("[dual] Delivering Agora result via late callback")
-                self._on_agora_result(agora_result)
+        try:
+            agora_result = self._agora.transcribe(audio_wav_bytes)
+
+            if agora_result:
+                logger.info("[dual] Agora background returned: %r", agora_result)
+                if self._on_agora_result:
+                    logger.info("[dual] Delivering Agora result via late callback")
+                    self._on_agora_result(agora_result)
+                else:
+                    logger.warning("[dual] Agora returned %r but no callback registered", agora_result)
             else:
-                logger.warning("[dual] Agora returned %r but no callback registered", agora_result)
-        else:
-            logger.info("[dual] Agora background returned empty — no late delivery")
+                logger.info("[dual] Agora background returned empty — no late delivery")
+        finally:
+            self._agora_lock.release()
 
 
 class MockTranscriber:

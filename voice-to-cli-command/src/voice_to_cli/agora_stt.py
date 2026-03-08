@@ -115,7 +115,8 @@ class AgoraChannelManager:
         self._connected = threading.Event()
         self._stt_agent_id: str | None = None
 
-        self._transcription_buffer: list[str] = []
+        self._final_text: str = ""
+        self._partial_text: str = ""
         self._transcription_complete = threading.Event()
         self._transcription_lock = threading.Lock()
 
@@ -241,44 +242,44 @@ class AgoraChannelManager:
     def wait_for_transcription(self, timeout: float = 10.0) -> str:
         if self._transcription_complete.wait(timeout=timeout):
             with self._transcription_lock:
-                text = " ".join(self._transcription_buffer)
-                return text.strip()
+                result = self._final_text.strip()
+                logger.info("[agora] Returning final transcription: %r", result)
+                return result
 
         with self._transcription_lock:
-            if self._transcription_buffer:
-                text = " ".join(self._transcription_buffer)
-                logger.warning("Transcription timed out, returning partial: %s", text)
-                return text.strip()
-        logger.warning("Transcription timed out with no results")
+            if self._partial_text:
+                logger.warning("[agora] Timed out, returning partial: %r", self._partial_text)
+                return self._partial_text.strip()
+        logger.warning("[agora] Transcription timed out with no results")
         return ""
 
     def clear_transcription(self) -> None:
         with self._transcription_lock:
-            self._transcription_buffer.clear()
+            self._final_text = ""
+            self._partial_text = ""
         self._transcription_complete.clear()
+        logger.debug("[agora] Transcription state cleared")
 
     def _handle_stream_message(self, user_id: str, data: bytes) -> None:
-        logger.info("Stream message from user=%s, %d bytes", user_id, len(data))
         try:
             msg = SttMessage_pb2.Text()
             msg.ParseFromString(data)
-            logger.info(
-                "Parsed STT message: words=%d, data_type=%s",
-                len(msg.words),
-                getattr(msg, "data_type", "unknown"),
-            )
 
             with self._transcription_lock:
                 for word in msg.words:
-                    self._transcription_buffer.append(word.text)
-                    logger.info("STT word: '%s' (is_final=%s)", word.text, word.is_final)
                     if word.is_final:
+                        self._final_text = word.text
+                        self._partial_text = ""
                         self._transcription_complete.set()
+                        logger.info("[agora] Final: %r", word.text)
+                    else:
+                        self._partial_text = word.text
+                        logger.debug("[agora] Partial: %r", word.text)
 
             if not msg.words:
-                logger.info("STT message had no words (raw bytes[:100]: %s)", data[:100])
+                logger.debug("[agora] Empty message from user=%s (%d bytes)", user_id, len(data))
         except Exception:
-            logger.exception("Failed to parse STT stream message (raw bytes[:100]: %s)", data[:100])
+            logger.exception("[agora] Failed to parse stream message (%d bytes)", len(data))
 
     def _rest_auth_header(self) -> dict[str, str]:
         credentials = f"{self._customer_key}:{self._customer_secret}"

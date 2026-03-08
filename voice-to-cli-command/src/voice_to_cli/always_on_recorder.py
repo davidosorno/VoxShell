@@ -61,6 +61,7 @@ class AlwaysOnRecorder:
         self._utterance_queue: deque[bytes] = deque(maxlen=5)
 
         self._wake_gate_open = False
+        self._ptt_triggered = False
         self._confirmation_mode = False
         self._force_end = False
         self._running = False
@@ -105,6 +106,7 @@ class AlwaysOnRecorder:
     def reset_wake_gate(self) -> None:
         with self._lock:
             self._wake_gate_open = False
+            self._ptt_triggered = False
             self._confirmation_mode = False
         logger.debug("Wake gate reset")
 
@@ -117,9 +119,15 @@ class AlwaysOnRecorder:
     def force_wake(self) -> None:
         with self._lock:
             self._wake_gate_open = True
+            self._ptt_triggered = True
         if self._on_wake:
             self._on_wake()
-        logger.debug("Wake gate forced open")
+        logger.debug("Wake gate forced open (PTT)")
+
+    @property
+    def was_ptt_triggered(self) -> bool:
+        with self._lock:
+            return self._ptt_triggered
 
     def force_end_utterance(self) -> None:
         with self._lock:

@@ -101,6 +101,7 @@ class VoiceCommandPipeline:
         if utterance is None:
             return
 
+        # Hide overlay as soon as utterance audio is captured
         if self._on_utterance_captured:
             self._on_utterance_captured()
 
@@ -112,18 +113,17 @@ class VoiceCommandPipeline:
         logger.info("Heard: '%s'", transcript)
 
         if in_continue:
-            # In continue mode, treat entire transcript as command
             self._process_command(transcript.strip())
             return
 
         if self._use_local_wake_word:
-            # Local wake word already handled by recorder; treat full transcript as command
             self._process_command(transcript.strip())
             self._recorder.reset_wake_gate()
             return
 
         if self._recorder.was_ptt_triggered:
-            # PTT mode — treat full transcript as command, no wake phrase needed
+            # PTT toggle mode — treat full transcript as command, no wake phrase needed
+            # reset_wake_gate keeps gate open while PTT is active
             self._process_command(transcript.strip())
             self._recorder.reset_wake_gate()
             return

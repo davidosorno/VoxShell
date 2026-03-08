@@ -15,6 +15,8 @@ def _normalize_combo(raw: str) -> str:
 
 
 class PushToTalkTrigger:
+    """Toggle-mode push-to-talk: press once to open mic, press again to close."""
+
     def __init__(
         self,
         key_combo: str,
@@ -29,7 +31,7 @@ class PushToTalkTrigger:
         )
         self._is_active = False
         self._listener: keyboard.Listener | None = None
-        logger.info("Push-to-talk configured: %s (hold-to-talk)", key_combo)
+        logger.info("Push-to-talk configured: %s (toggle mode)", key_combo)
 
     def start(self) -> None:
         self._listener = keyboard.Listener(
@@ -45,9 +47,15 @@ class PushToTalkTrigger:
             self._listener.stop()
 
     def _on_trigger(self) -> None:
-        self._is_active = True
-        logger.debug("Push-to-talk activated")
-        self._on_activate()
+        if self._is_active:
+            self._is_active = False
+            logger.info("PTT toggled OFF — mic closed")
+            if self._on_deactivate:
+                self._on_deactivate()
+        else:
+            self._is_active = True
+            logger.info("PTT toggled ON — mic open")
+            self._on_activate()
 
     def _on_press(self, key: keyboard.Key | keyboard.KeyCode) -> None:
         if self._listener:
@@ -56,8 +64,3 @@ class PushToTalkTrigger:
     def _on_release(self, key: keyboard.Key | keyboard.KeyCode) -> None:
         if self._listener:
             self._hotkey.release(self._listener.canonical(key))
-        if self._is_active:
-            self._is_active = False
-            logger.debug("Push-to-talk deactivated")
-            if self._on_deactivate:
-                self._on_deactivate()

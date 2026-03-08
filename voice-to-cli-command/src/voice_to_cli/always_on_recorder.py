@@ -105,6 +105,11 @@ class AlwaysOnRecorder:
 
     def reset_wake_gate(self) -> None:
         with self._lock:
+            if self._ptt_triggered:
+                # PTT toggle mode: keep gate open for next utterance
+                self._confirmation_mode = False
+                logger.debug("Wake gate kept open (PTT toggle active)")
+                return
             self._wake_gate_open = False
             self._ptt_triggered = False
             self._confirmation_mode = False
@@ -120,9 +125,8 @@ class AlwaysOnRecorder:
         with self._lock:
             self._wake_gate_open = True
             self._ptt_triggered = True
-        if self._on_wake:
-            self._on_wake()
-        logger.debug("Wake gate forced open (PTT)")
+        # Don't show overlay here — show it when speech is actually detected
+        logger.info("Wake gate forced open (PTT toggle ON)")
 
     @property
     def was_ptt_triggered(self) -> bool:
@@ -133,7 +137,8 @@ class AlwaysOnRecorder:
         with self._lock:
             self._force_end = True
             self._wake_gate_open = False
-        logger.debug("Force end utterance requested, gate closed")
+            self._ptt_triggered = False
+        logger.info("PTT toggle OFF — force end utterance, gate closed")
 
     def _audio_callback(
         self, indata: bytes, frames: int, time_info: object, status: sd.CallbackFlags
@@ -171,6 +176,8 @@ class AlwaysOnRecorder:
                     utterance_frames = list(self._pre_roll)
                     utterance_frames.append(frame)
                     logger.debug("Utterance started")
+                    if self._on_wake:
+                        self._on_wake()
             else:
                 utterance_frames.append(frame)
                 if not is_speech:
@@ -187,9 +194,16 @@ class AlwaysOnRecorder:
                     with self._lock:
                         self._force_end = False
                     logger.debug("Utterance ended (%s, %d frames)", reason, len(utterance_frames))
-                    wav_bytes = self._frames_to_wav(utterance_frames)
-                    self._utterance_queue.append(wav_bytes)
-                    self._utterance_ready.set()
+                    # Check minimum energy — discard noise-only captures
+                    pcm = b"".join(utterance_frames)
+                    samples = np.frombuffer(pcm, dtype=np.int16)
+                    rms = np.sqrt(np.mean(samples.astype(np.float64) ** 2))
+                    if rms < 100:
+                        logger.debug("Utterance discarded (RMS=%.0f too low, likely noise)", rms)
+                    else:
+                        wav_bytes = self._frames_to_wav(utterance_frames)
+                        self._utterance_queue.append(wav_bytes)
+                        self._utterance_ready.set()
                     utterance_frames = []
                     silence_count = 0
                     in_utterance = False

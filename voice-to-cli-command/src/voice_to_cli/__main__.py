@@ -105,6 +105,11 @@ def main() -> None:
         on_utterance_captured=overlay.hide,
     )
 
+    # Wire Agora late-result callback for dual transcriber
+    if isinstance(transcriber, DualTranscriber):
+        transcriber.set_on_agora_result(pipeline.execute_late_result)
+        logger.info("Dual transcriber: Agora late results will be delivered via pipeline callback")
+
     # Start recording
     recorder.start()
 

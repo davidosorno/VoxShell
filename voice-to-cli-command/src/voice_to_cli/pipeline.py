@@ -122,6 +122,12 @@ class VoiceCommandPipeline:
             self._recorder.reset_wake_gate()
             return
 
+        if self._recorder.was_ptt_triggered:
+            # PTT mode — treat full transcript as command, no wake phrase needed
+            self._process_command(transcript.strip())
+            self._recorder.reset_wake_gate()
+            return
+
         # Cloud wake word detection
         command = _extract_command_after_wake_word(transcript, self._wake_phrase)
         if command:
@@ -166,12 +172,20 @@ class VoiceCommandPipeline:
         self._state = PipelineState.LISTENING
         self._recorder.reset_wake_gate()
 
+    def execute_late_result(self, command: str) -> None:
+        """Execute a command from a late-arriving transcription (e.g., Agora background)."""
+        logger.info("[late] Received late transcription result: '%s'", command)
+        self._execute_command(command)
+
     def _execute_command(self, command: str) -> None:
         if self._target_window_name and self._window_manager:
-            if not self._window_manager.focus(self._target_window_name):
-                logger.warning("Could not focus target window: %s", self._target_window_name)
-
-        self._output.execute(command)
+            if self._window_manager.focus_type_restore(self._target_window_name, command):
+                logger.info("Command typed into '%s': '%s'", self._target_window_name, command)
+            else:
+                logger.warning("Could not focus target window '%s', typing to current", self._target_window_name)
+                self._output.execute(command)
+        else:
+            self._output.execute(command)
         logger.info("Command executed: '%s'", command)
 
         if self._continue_recording:

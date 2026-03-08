@@ -2,9 +2,10 @@ from __future__ import annotations
 
 import io
 import logging
+import threading
 import time
 import wave
-from typing import Protocol
+from typing import Callable, Protocol
 
 import httpx
 
@@ -135,26 +136,46 @@ class SmallestAITranscriber:
 
 
 class DualTranscriber:
-    """Runs both Agora and SmallestAI transcribers for comparison."""
+    """Runs SmallestAI (fast) and Agora (background) in parallel.
+
+    SmallestAI result is returned immediately. When Agora finishes later,
+    the on_agora_result callback delivers its result separately.
+    """
 
     def __init__(self, agora: AgoraTranscriber, smallest: SmallestAITranscriber) -> None:
         self._agora = agora
         self._smallest = smallest
+        self._on_agora_result: Callable[[str], None] | None = None
+
+    def set_on_agora_result(self, callback: Callable[[str], None]) -> None:
+        self._on_agora_result = callback
 
     def transcribe(self, audio_wav_bytes: bytes) -> str:
-        # Run SmallestAI first (simpler, for validation)
-        smallest_result = self._smallest.transcribe(audio_wav_bytes)
+        # Start Agora in background — don't block on it
+        thread = threading.Thread(
+            target=self._agora_background, args=(audio_wav_bytes,), daemon=True,
+        )
+        thread.start()
+        logger.info("[dual] Agora transcription started in background thread")
 
-        # Then Agora
+        # Run SmallestAI synchronously (typically fast)
+        smallest_result = self._smallest.transcribe(audio_wav_bytes)
+        logger.info("[dual] SmallestAI returned: %r — delivering immediately", smallest_result)
+
+        return smallest_result
+
+    def _agora_background(self, audio_wav_bytes: bytes) -> None:
         agora_result = self._agora.transcribe(audio_wav_bytes)
 
-        logger.info(
-            "[dual] SmallestAI=%r | Agora=%r",
-            smallest_result, agora_result,
-        )
-
-        # Use SmallestAI result if Agora returns nothing (debugging mode)
-        return smallest_result if smallest_result else agora_result
+        if agora_result:
+            logger.info("[dual] Agora background returned: %r", agora_result)
+            if self._on_agora_result:
+                logger.info("[dual] Delivering Agora result via late callback")
+                self._on_agora_result(agora_result)
+            else:
+                logger.warning("[dual] Agora returned %r but no callback registered", agora_result)
+        else:
+            logger.info("[dual] Agora background returned empty — no late delivery")
 
 
 class MockTranscriber:
